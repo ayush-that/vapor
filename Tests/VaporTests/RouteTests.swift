@@ -107,6 +107,105 @@ struct RouteTests {
         }
     }
 
+    @Test("Test UUID Parameter")
+    func testUUIDParameter() async throws {
+        try await withApp { app in
+            app.routes.get("require", ":value") { req -> String in
+                try req.parameters.require("value", as: UUID.self).uuidString
+            }
+
+            app.routes.get("get", ":value") { req -> String in
+                let value: UUID? = req.parameters.get("value")
+                return value?.uuidString ?? "nil"
+            }
+
+            try await app.testing { client in
+                let uuid = "E621E1F8-C36C-495A-93FC-0C247A3E6E5F"
+
+                let required = try await client.get("/require/\(uuid)")
+                #expect(required.status == .ok)
+                try #expect(await required.body.requireString() == uuid)
+
+                let notRequiredUUID = try await client.get("/require/not-a-uuid")
+                #expect(notRequiredUUID.status == .unprocessableContent)
+
+                let fetched = try await client.get("/get/\(uuid)")
+                #expect(fetched.status == .ok)
+                try #expect(await fetched.body.requireString() == uuid)
+
+                let notFetchedUUID = try await client.get("/get/not-a-uuid")
+                #expect(notFetchedUUID.status == .ok)
+                try #expect(await notFetchedUUID.body.requireString() == "nil")
+            }
+        }
+    }
+
+    @Test("Test Vapor Does Not Conform UUID to LosslessStringConvertible", .bug("https://github.com/vapor/vapor/issues/2809"))
+    func testUUIDIsNotLosslessStringConvertible() {
+        let type: Any.Type = UUID.self
+        #expect(!(type is any LosslessStringConvertible.Type))
+    }
+
+    @Test("Test Custom StringParameterConvertible Parameter")
+    func testCustomStringParameterConvertibleParameter() async throws {
+        struct Version: StringParameterConvertible {
+            let number: Int
+
+            static func fromStringParameter(_ string: String) -> Version? {
+                guard string.first == "v", let number = Int(string.dropFirst()) else { return nil }
+                return Version(number: number)
+            }
+
+            var stringParameter: String { "v\(self.number)" }
+        }
+
+        try await withApp { app in
+            app.routes.get("require", ":value") { req -> Int in
+                try req.parameters.require("value", as: Version.self).number
+            }
+
+            app.routes.get("get", ":value") { req -> Int in
+                req.parameters.get("value", as: Version.self)?.number ?? -1
+            }
+
+            try await app.testing { client in
+                try #expect(await client.get("/require/v5").content.decode(Int.self) == 5)
+                #expect(try await client.get("/require/5").status == .unprocessableContent)
+                try #expect(await client.get("/get/v5").content.decode(Int.self) == 5)
+                try #expect(await client.get("/get/5").content.decode(Int.self) == -1)
+            }
+        }
+    }
+
+    @Test("Test LosslessStringConvertible Parameter")
+    func testLosslessStringConvertibleParameter() async throws {
+        struct Slug: LosslessStringConvertible {
+            let description: String
+
+            init?(_ description: String) {
+                guard description.allSatisfy({ $0.isLowercase }) else { return nil }
+                self.description = description
+            }
+        }
+
+        try await withApp { app in
+            app.routes.get("require", ":value") { req -> String in
+                try req.parameters.require("value", as: Slug.self).description
+            }
+
+            app.routes.get("get", ":value") { req -> String in
+                req.parameters.get("value", as: Slug.self)?.description ?? "nil"
+            }
+
+            try await app.testing { client in
+                try #expect(await client.get("/require/vapor").body.requireString() == "vapor")
+                #expect(try await client.get("/require/VAPOR").status == .unprocessableContent)
+                try #expect(await client.get("/get/vapor").body.requireString() == "vapor")
+                try #expect(await client.get("/get/VAPOR").body.requireString() == "nil")
+            }
+        }
+    }
+
     @Test("Test JSON")
     func testJSON() async throws {
         try await withApp { app in

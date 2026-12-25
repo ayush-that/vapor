@@ -548,6 +548,44 @@ struct AuthenticationTests {
         }
     }
 
+    @Test("Test Session Authentication With UUID Session ID")
+    func sessionAuthenticationWithUUID() async throws {
+        struct Test: SessionAuthenticatable {
+            var sessionID: UUID
+        }
+
+        struct TestSessionAuthenticator: SessionAuthenticator {
+            typealias User = Test
+
+            func authenticate(sessionID: UUID, for request: Request) async throws {
+                request.auth.login(Test(sessionID: sessionID))
+            }
+        }
+
+        let id = UUID()
+
+        try await withApp { app in
+            let sessions = app.routes.grouped([app.sessionsMiddleware, TestSessionAuthenticator()])
+            sessions.get("login") { req -> HTTPResponse.Status in
+                req.auth.login(Test(sessionID: id))
+                return .ok
+            }
+            sessions.get("me") { req -> String in
+                try req.auth.require(Test.self).sessionID.uuidString
+            }
+
+            try await app.testing { client in
+                let login = try await client.get("/login")
+                #expect(login.status == .ok)
+                let sessionCookie = try #require(login.headers.setCookie?["vapor-session"], "No set cookie header")
+
+                let me = try await client.get("/me", headers: [.cookie: sessionCookie.serialize(name: "vapor-session")])
+                #expect(me.status == .ok)
+                try #expect(await me.body.requireString() == id.uuidString)
+            }
+        }
+    }
+
     /// A regression test ensuring that if no auth cookie is provided, the `AsyncSessionAuthenticator`
     /// does not end up creating an empty session and sending back `set-cookie`.
     /// This is a valid use case when session-based auth is not required.

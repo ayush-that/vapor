@@ -882,6 +882,37 @@ struct ContentTests {
         }
     }
 
+    @Test("Test Plaintext Decode Nested UUID")
+    func testPlaintextDecodeNestedUUID() async throws {
+        struct UserID: Content {
+            let value: UUID
+
+            init(from decoder: any Decoder) throws {
+                self.value = try decoder.singleValueContainer().decode(UUID.self)
+            }
+        }
+
+        try await withApp { app in
+            app.routes.post("plaintext") { req -> String in
+                try await req.content.decode(UserID.self).value.uuidString
+            }
+
+            try await app.testing { client in
+                let uuid = "E621E1F8-C36C-495A-93FC-0C247A3E6E5F"
+                let valid = try await client.post("/plaintext", headers: [.contentType: "text/plain"]) { req in
+                    req.body = .init(string: uuid)
+                }
+                #expect(valid.status == .ok)
+                try #expect(await valid.body.requireString() == uuid)
+
+                let invalid = try await client.post("/plaintext", headers: [.contentType: "text/plain"]) { req in
+                    req.body = .init(string: "not-a-uuid")
+                }
+                #expect(invalid.status == .badRequest)
+            }
+        }
+    }
+
     @Test("Test Plaintext Decoder Doesn't Crash")
     func testPlaintextDecoderDoesntCrash() async throws {
         struct WrongType: Content {

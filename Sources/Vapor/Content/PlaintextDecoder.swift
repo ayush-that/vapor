@@ -45,12 +45,20 @@ private final class _PlaintextDecoder: Decoder, SingleValueDecodingContainer {
     func decodeNil() -> Bool { self.plaintext?.isEmpty ?? true }
 
     func losslessDecode<L: LosslessStringConvertible>(_: L.Type) throws -> L {
+        try self.decode(converting: L.init)
+    }
+
+    func stringParameterDecode<P: StringParameterConvertible>(_: P.Type) throws -> P {
+        try self.decode(converting: P.fromStringParameter)
+    }
+
+    private func decode<T>(converting convert: (String) -> T?) throws -> T {
         guard let value = self.plaintext else {
             throw DecodingError.valueNotFound(
-                L.self, .init(codingPath: self.codingPath, debugDescription: "Missing value of type \(L.self)"))
+                T.self, .init(codingPath: self.codingPath, debugDescription: "Missing value of type \(T.self)"))
         }
-        guard let result = L.init(value) else {
-            throw DecodingError.dataCorruptedError(in: self, debugDescription: "Could not decode \(L.self) from \"\(value)\"")
+        guard let result = convert(value) else {
+            throw DecodingError.dataCorruptedError(in: self, debugDescription: "Could not decode \(T.self) from \"\(value)\"")
         }
         return result
     }
@@ -76,6 +84,9 @@ private final class _PlaintextDecoder: Decoder, SingleValueDecodingContainer {
     func decode<T>(_: T.Type) throws -> T where T: Decodable {
         if let convertible = T.self as? any LosslessStringConvertible.Type {
             return try self.losslessDecode(convertible) as! T
+        }
+        if let convertible = T.self as? any StringParameterConvertible.Type {
+            return try self.stringParameterDecode(convertible) as! T
         }
         throw DecodingError.typeMismatch(
             T.self, .init(codingPath: self.codingPath, debugDescription: "Plaintext decoding does not support complex types."))

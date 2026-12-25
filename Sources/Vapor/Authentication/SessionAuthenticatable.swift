@@ -43,7 +43,7 @@ extension SessionAuthenticator {
 /// status cached using `SessionAuthenticator`.
 public protocol SessionAuthenticatable: Authenticatable {
     /// Session identifier type.
-    associatedtype SessionID: LosslessStringConvertible
+    associatedtype SessionID: StringParameterConvertible
 
     /// Unique session identifier.
     var sessionID: SessionID { get }
@@ -59,7 +59,7 @@ extension Session {
     /// Authenticates the model into the session.
     public func authenticate<A>(_ a: A)
     where A: SessionAuthenticatable {
-        self.data["_" + A.sessionName + "Session"] = a.sessionID.description
+        self.data["_" + A.sessionName + "Session"] = a.sessionID.stringParameter
     }
 
     /// Un-authenticates the model from the session.
@@ -73,6 +73,6 @@ extension Session {
     public func authenticated<A>(_ a: A.Type) -> A.SessionID?
     where A: SessionAuthenticatable {
         self.data["_" + A.sessionName + "Session"]
-            .flatMap { A.SessionID.init($0) }
+            .flatMap { A.SessionID.fromStringParameter($0) }
     }
 }
