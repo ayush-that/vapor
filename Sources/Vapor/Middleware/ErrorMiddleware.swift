@@ -71,7 +71,7 @@ public final class ErrorMiddleware: Middleware {
     }
 
     /// Error-handling closure.
-    private let closure: @Sendable (Request, Error) -> (Response)
+    let closure: @Sendable (Request, Error) -> (Response)
 
     /// Create a new `ErrorMiddleware`.
     ///

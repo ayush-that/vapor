@@ -80,27 +80,32 @@ final class HTTPServerUpgradeHandler: ChannelDuplexHandler, RemovableChannelHand
                     headers: req.headers
                 )
 
+                // hop(to:) is required here as `shouldUpgrade` may complete on a different event loop
                 protocolUpgrader.buildUpgradeResponse(
                     channel: context.channel,
                     upgradeRequest: head,
                     initialResponseHeaders: [:]
-                ).map { headers in
+                ).hop(to: context.eventLoop).whenComplete { result in
                     let sendableBox = box.value
-                    res.headers = headers
-                    sendableBox.context.write(sendableBox.handler.wrapOutboundOut(res), promise: promise)
-                }.flatMap {
-                    let sendableBox = box.value
-                    let handlers: [RemovableChannelHandler] = [sendableBox.handler] + sendableBox.handler.httpHandlers
-                    return .andAllComplete(handlers.map { handler in
-                        sendableBox.context.pipeline.syncOperations.removeHandler(handler)
-                    }, on: box.value.context.eventLoop)
-                }.flatMap {
-                    let sendableBox = box.value
-                    return sendableBox.protocolUpgrader.upgrade(context: sendableBox.context, upgradeRequest: head)
-                }.flatMap {
-                    let sendableBox = box.value
-                    return sendableBox.context.pipeline.syncOperations.removeHandler(sendableBox.buffer)
-                }.cascadeFailure(to: promise)
+                    switch result {
+                    case .success(let headers):
+                        res.headers = headers
+                        sendableBox.context.write(sendableBox.handler.wrapOutboundOut(res), promise: promise)
+
+                        let handlers: [RemovableChannelHandler] = [sendableBox.handler] + sendableBox.handler.httpHandlers
+                        EventLoopFuture.andAllComplete(handlers.map { handler in
+                            sendableBox.context.pipeline.syncOperations.removeHandler(handler)
+                        }, on: sendableBox.context.eventLoop).flatMap {
+                            let sendableBox = box.value
+                            return sendableBox.protocolUpgrader.upgrade(context: sendableBox.context, upgradeRequest: head)
+                        }.flatMap {
+                            let sendableBox = box.value
+                            return sendableBox.context.pipeline.syncOperations.removeHandler(sendableBox.buffer)
+                        }.cascadeFailure(to: promise)
+                    case .failure(let error):
+                        sendableBox.handler.refuseUpgrade(for: req, error: error, context: sendableBox.context, promise: promise)
+                    }
+                }
             } else {
                 // reset handlers
                 self.upgradeState = .ready
@@ -110,6 +115,37 @@ final class HTTPServerUpgradeHandler: ChannelDuplexHandler, RemovableChannelHand
         case .ready, .upgraded:
             context.write(self.wrapOutboundOut(res), promise: promise)
         }
+    }
+
+    /// Responds with an error instead of upgrading, then closes the connection.
+    private func refuseUpgrade(for req: Request, error: Error, context: ChannelHandlerContext, promise: EventLoopPromise<Void>?) {
+        let refusal: Error
+        switch error as? NIOWebSocketUpgradeError {
+        case .some(.unsupportedWebSocketTarget):
+            refusal = Abort(.forbidden, reason: "WebSocket upgrade refused")
+        case .some(.invalidUpgradeHeader):
+            refusal = Abort(.badRequest, reason: "Invalid WebSocket handshake")
+        default:
+            refusal = error
+        }
+
+        // The middleware chain has already returned the 101 response, so only the error handling is applied here.
+        let errorMiddleware = req.application.middleware.resolve().lazy.compactMap { $0 as? ErrorMiddleware }.last
+            ?? .default(environment: req.application.environment)
+        let res = errorMiddleware.closure(req, refusal)
+
+        // The request decoder stops parsing after an upgrade request, so the connection can't be reused.
+        res.headers.replaceOrAdd(name: .connection, value: "close")
+        let done = context.eventLoop.makePromise(of: Void.self)
+        done.futureResult.cascade(to: promise)
+        let box = NIOLoopBound(context, eventLoop: context.eventLoop)
+        done.futureResult.whenComplete { _ in
+            // Closing the output first lets a streamed body finish sending.
+            box.value.close(mode: .output).whenComplete { _ in
+                box.value.close(promise: nil)
+            }
+        }
+        context.write(self.wrapOutboundOut(res), promise: done)
     }
 }
 
