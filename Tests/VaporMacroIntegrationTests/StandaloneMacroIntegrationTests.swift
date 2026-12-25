@@ -4,7 +4,6 @@ import Vapor
 import VaporTesting
 import VaporMacros
 import HTTPTypes
-import RoutingKit
 
 @Suite("Standalone Macro Routing Integration Tests")
 struct StandaloneMacroIntegrationTests {

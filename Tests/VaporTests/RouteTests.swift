@@ -73,6 +73,31 @@ struct RouteTests {
         }
     }
 
+    @Test("Path components can be used next to string paths")
+    func pathComponentsNextToStringPaths() async throws {
+        try await withApp { app in
+            let id: PathComponent = "id"
+            let path: [PathComponent] = ["path", .parameter("id")]
+
+            app.get([]) { _ in "" }
+            app.get(id) { _ in "" }
+            app.get("users", id) { _ in "" }
+            app.get("users", .parameter("id"), .catchall) { _ in "" }
+            app.get(["users", .anything]) { _ in "" }
+            app.get(path) { _ in "" }
+            app.get(["nested"] + path) { _ in "" }
+            app.get("a/:b".pathComponents) { _ in "" }
+            app.grouped("group", .parameter("id")).on(.get, path) { _ in "" }
+            app.group(path) { $0.get { _ in "" } }
+
+            #expect(
+                app.routes.all.map(\.description) == [
+                    "GET /", "GET /id", "GET /users/id", "GET /users/:id/**", "GET /users/*", "GET /path/:id",
+                    "GET /nested/path/:id", "GET /a/:b", "GET /group/:id/path/:id", "GET /path/:id",
+                ])
+        }
+    }
+
     @Test("Test Required Parameter")
     func testRequiredParameter() async throws {
         try await withApp { app in
